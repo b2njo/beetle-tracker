@@ -1,15 +1,20 @@
 @echo off
-echo Installing build dependencies...
-pip install pyinstaller requests pytesseract mss pillow
+echo Installing required packages...
+pip install pyinstaller requests pytesseract mss pillow discord.py
 
-echo Building BeeSwarmTracker.exe...
-pyinstaller --noconsole --onefile --name "BeeSwarmTracker" client.py
+echo Generating Boss Tracker icon...
+python -c "import client_gui; client_gui.ensure_app_icon()"
 
-echo Building Uninstall_BeeSwarmTracker.exe...
-pyinstaller --noconsole --onefile --name "Uninstall_BeeSwarmTracker" uninstall.py
+echo Building BossTracker.exe...
+pyinstaller --noconfirm --onefile --windowed --icon=boss_tracker.ico --name "BossTracker" client.py
+
+echo Building Uninstall_BossTracker.exe...
+pyinstaller --noconfirm --onefile --windowed --icon=boss_tracker.ico --name "Uninstall_BossTracker" uninstall.py
 
 echo.
-echo Build complete! Both files are in the "dist" folder:
-echo   - dist\BeeSwarmTracker.exe
-echo   - dist\Uninstall_BeeSwarmTracker.exe
+echo ========================================================
+echo Build complete! Your .exe files are in the "dist" folder:
+echo   - dist\BossTracker.exe
+echo   - dist\Uninstall.exe
+echo ========================================================
 pause
