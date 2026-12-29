@@ -1,58 +1,100 @@
-# 🐝 Bee Swarm Simulator — Auto Boss Tracker
+<div align="center">
 
-An automated desktop boss respawn tracker for **Roblox: Bee Swarm Simulator** with live Discord dashboard updates, respawn ping notifications, and private Discord slash commands.
+# ⬡ BOSS TRACKER
+### Automated Boss Respawn Tracker for Roblox: Bee Swarm Simulator
 
-## ✨ Features
-* **Automatic Game Detection:** Starts quietly with Windows and automatically begins tracking when **Bee Swarm Simulator** (`Place ID: 1537690962`) opens.
-* **Smart Screen OCR:** Reads boss defeat banners from the bottom-right corner of your Roblox window (works in Fullscreen, Maximized, or Windowed mode across all monitor sizes).
-* **Mondo Chick Hourly Window:** Tracks Mondo Chick on its fixed hourly schedule (`xx:00` to `xx:15` active window, then counting down to the next `xx:00`).
-* **Gifted Vicious Bee Support:** Automatically applies the **-15% respawn cooldown reduction** to all eligible bosses.
-* **Dual Discord Delivery:** Supports posting live countdown embeds and `<@UserID>` respawn pings via your **Personal Discord Bot** (preferred) or a **Discord Webhook** (fallback).
-* **Cloud Synced 24/7:** Respawn timers keep counting down in the cloud even when your PC is turned off.
-* **Built-In Updater & Uninstaller:** Prompts you whenever a new release is available on GitHub and includes a one-click uninstaller.
+[![Latest Release](https://shields.io)](https://github.com/b2njo/bss-boss-tracker/releases/latest)
+[![Platform](https://shields.io)](https://github.com/b2njo/bss-boss-trackerE/releases/latest)
+[![Python](https://shields.io)](https://www.python.org/)
+
+<br/>
+
+<a href="https://github.com/b2njo/bss-boss-tracker/releases/latest/download/BossTracker.exe">
+  <img src="https://img.shields.io/badge/⬇_DOWNLOAD_BOSS_TRACKER_(.EXE)-f5b942?style=for-the-badge&logo=windows&logoColor=121318" alt="Download Boss Tracker" height="45"/>
+</a>
+&nbsp;&nbsp;
+<a href="https://github.com/b2njo/bss-boss-tracker/releases">
+  <img src="https://img.shields.io/badge/📦_VIEW_ALL_RELEASES-1e2029?style=for-the-badge&logo=github&logoColor=f5b942" alt="View All Releases" height="45"/>
+</a>
+
+<br/><br/>
+
+*Sleek Revolution-inspired desktop UI • Smart screen OCR • Personal Discord bot slash commands • 24/7 cloud respawn alerts*
+
+</div>
 
 ---
 
-## 📥 Installation & Setup
+## ✨ Key Features
 
-### 1. Install Tesseract OCR (Required)
-1. Download the Windows installer from [UB Mannheim Tesseract Builds](https://github.com/UB-Mannheim/tesseract/wiki).
+* **🖥️ Modern Sidebar UI:** Dark obsidian and gold interface with live 2×3 boss countdown cards, manual kill overrides, single/full timer resets, and a live OCR console.
+* **🎮 Automatic Game Detection:** Starts quietly with Windows and automatically begins scanning only when **Bee Swarm Simulator** (`Place ID: 1537690962`) is open.
+* **🎯 High-Accuracy Screen OCR:** Upscales the bottom-right notification banner `2x` with contrast inversion and strict keyword filtering so **Mondo Chick** and **Commando Chick** never misfire.
+* **🤖 Personal Discord Bot Integration:** Enter your own Discord Bot Token + Channel ID to host private slash commands (`/timers`, `/log`, `/reset`, `/reset_all`, `/update`) directly on your personal bot—or fall back to a standard **Discord Webhook**.
+* **☁️ 24/7 Cloud Tracking:** Respawn timers keep ticking in the cloud even when your PC is turned off, pinging `<@YourUserID>` the moment a boss is ready.
+* **🔄 Built-In Updater & Uninstaller:** Prompts you with release notes whenever a new version drops on GitHub and includes a one-click uninstaller (`Uninstall_BossTracker.exe`).
+
+---
+
+## 🐝 Tracked Bosses & Cooldowns
+
+| Boss | Default Cooldown | With Gifted Vicious Bee (-15%) | Tracking Behavior |
+| :--- | :--- | :--- | :--- |
+| **King Beetle** | `24h 00m` | `20h 24m` | OCR defeat detection + Discord ping |
+| **Coconut Crab** | `36h 00m` | `30h 36m` | OCR defeat detection + Discord ping |
+| **Tunnel Bear** | `48h 00m` | `40h 48m` | OCR defeat detection + Discord ping |
+| **Stump Snail** | `96h 00m` | `81h 36m` | OCR defeat detection + Discord ping |
+| **Commando Chick** | `30m 00s` | `25m 30s` | OCR defeat detection + Discord ping |
+| **Mondo Chick** | `Hourly (xx:00)` | `Hourly (xx:00)` | Active `xx:00 – xx:15`, then counts down to next hour |
+
+---
+
+## 📥 Quick Installation Guide
+
+### Step 1: Install Tesseract OCR (Required)
+`Boss Tracker` uses Tesseract OCR to read defeat banners off your screen.
+1. Download the Windows installer from [**UB Mannheim Tesseract Builds**](https://github.com/UB-Mannheim/tesseract/wiki).
 2. Run the installer and keep the **default installation path** (`C:\Program Files\Tesseract-OCR`).
 
-### 2. Download the Tracker
-1. Go to the [**Releases**](../../releases) page on the right side of this repository.
-2. Download **`BeeSwarmTracker.exe`** (and optionally **`Uninstall_BeeSwarmTracker.exe`**) into a dedicated folder on your PC (e.g., `C:\BeeSwarmTracker\`).
+### Step 2: Download & Run Boss Tracker
+1. Click the **Download Boss Tracker (.EXE)** button above (or grab **`BossTracker.exe`** and **`Uninstall.exe`** from [**Releases**](https://github.com/b2njo/bss-boss-tracker/releases/latest)).
+2. Place both `.exe` files into a dedicated folder (e.g., `C:\BossTracker\`) and launch **`BossTracker.exe`**.
 
-### 3. Configure Your Discord Alerts
-Open **`BeeSwarmTracker.exe`** and fill in your details:
-1. **Discord User ID:** Enable *Developer Mode* in Discord (`Settings -> Advanced -> Developer Mode`), right-click your profile, and click **Copy User ID**.
-2. **Choose ONE Delivery Method:**
-   * **Option A — Personal Discord Bot (Recommended):** Enter your **Bot Token** and the **Channel ID** where you want the live boss dashboard posted. *(Make sure your bot is invited to your server with `View Channel`, `Send Messages`, and `Embed Links` permissions in that channel.)*
-   * **Option B — Discord Webhook (Fallback):** Leave the Bot fields blank and paste a **Webhook URL** from your Discord channel settings (`Edit Channel -> Integrations -> Webhooks`).
-3. Check **Gifted Vicious Bee** if you have one in your hive.
-4. Click **💾 Save Config**.
+### Step 3: Connect Discord
+Open the **🤖 Discord & Bot** tab inside `Boss Tracker`:
+1. **Discord User ID:** Enable *Developer Mode* in Discord (`Settings → Advanced → Developer Mode`), right-click your profile, and select **Copy User ID**.
+2. **Choose Your Delivery Method:**
+   * **Option A — Personal Discord Bot (Recommended):** Paste your **Bot Token** and target **Channel ID**. *(Ensure your bot is invited to your server with `View Channel`, `Send Messages`, and `Embed Links` permissions.)*
+   * **Option B — Discord Webhook (Fallback):** Leave the Bot fields blank and paste a **Webhook URL** from `Channel Settings → Integrations → Webhooks`.
+3. Click **💾 Save & Connect Discord**.
 
 ---
 
-## 🤖 Discord Slash Commands
-All slash commands reply **privately** (visible only to you):
+## 💬 Discord Slash Commands
 
-| Command | Description |
+When using a **Personal Bot**, all commands reply **privately** (`Only you can see this`):
+
+| Command | Action |
 | :--- | :--- |
 | `/timers` | View your live boss respawn countdowns |
 | `/log [boss]` | Manually log a boss kill from Discord |
-| `/reset [boss]` | Reset a boss timer back to Ready |
-| `/update` | Force-refresh your live dashboard embed |
-| `/analytics` | View server-wide kill statistics and active clients |
-| `/clients` | View registered client machines and kill counts |
+| `/reset [boss]` | Reset a specific boss timer back to **Ready** |
+| `/reset_all` | Reset **all** boss timers back to **Ready** |
+| `/update` | Force-refresh your live Discord status embed |
 
 ---
 
 ## 🛠️ Building from Source
-1. Install Python 3.10+ and clone this repository.
-2. Double-click **`build_all_exes.bat`** to compile both `BeeSwarmTracker.exe` and `Uninstall_BeeSwarmTracker.exe` into the `dist/` folder.
+
+```bash
+git clone https://github.com/b2njo/bss-boss-tracker.git
+cd bss-boss-tracker
+build_all_exes.bat
+```
+Both compiled executables will appear inside the `dist/` folder.
 
 ---
 
 ## 🗑️ Uninstalling
-Run **`Uninstall_BeeSwarmTracker.exe`** in the same folder as the tracker to automatically stop the program, remove it from Windows Startup, delete your config file, and clean up all files.
+
+Double-click **`Uninstall.exe`** in your `Boss Tracker` folder to automatically close the app, remove it from Windows Startup, delete your config, and clean up all files.
