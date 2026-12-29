@@ -10,19 +10,28 @@ import difflib
 import threading
 import subprocess
 import winreg
+import asyncio
 import tkinter as tk
 from tkinter import ttk, messagebox, scrolledtext
 import requests
 import pytesseract
 from mss import mss
-from PIL import Image, ImageOps
+from PIL import Image, ImageOps, ImageDraw
+
+try:
+    import discord
+    from discord import app_commands
+    HAS_DISCORD_PY = True
+except ImportError:
+    HAS_DISCORD_PY = False
 
 # --- HARDCODED GITHUB REPO & SERVER CONFIG ---
-CLIENT_VERSION = "1.0.1"
-GITHUB_REPO = "YOUR_GITHUB_USERNAME/YOUR_REPO_NAME"
+APP_NAME = "Boss Tracker"
+CLIENT_VERSION = "1.0.3"
+GITHUB_REPO = "b2njo/bss-boss-tracker"
 GITHUB_LATEST_RELEASE_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 SERVER_URL = "https://b2njo.pythonanywhere.com"
-STARTUP_REG_NAME = "BeeSwarmBossTracker"
+STARTUP_REG_NAME = "BossTrackerBSS"
 BEE_SWARM_PLACE_ID = "1537690962"
 
 if getattr(sys, "frozen", False):
@@ -32,7 +41,8 @@ else:
     APP_DIR = os.path.dirname(os.path.abspath(__file__))
     EXE_PATH = f'"{sys.executable}" "{os.path.abspath(__file__)}"'
 
-CONFIG_FILE = os.path.join(APP_DIR, "bss_tracker_config.json")
+CONFIG_FILE = os.path.join(APP_DIR, "boss_tracker_config.json")
+ICON_FILE = os.path.join(APP_DIR, "boss_tracker.ico")
 
 LOCAL_TESS = os.path.join(APP_DIR, "Tesseract-OCR", "tesseract.exe")
 DEFAULT_TESS = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
@@ -43,36 +53,73 @@ BOSS_RULES = {
     "King Beetle": {
         "phrase": "defeated king beetle",
         "required_words": ["king", "beetle"],
-        "forbidden_words": []
+        "forbidden_words": [],
+        "cooldown": 24 * 3600
     },
     "Coconut Crab": {
         "phrase": "defeated coconut crab",
         "required_words": ["coconut", "crab"],
-        "forbidden_words": []
+        "forbidden_words": [],
+        "cooldown": 36 * 3600
     },
     "Tunnel Bear": {
         "phrase": "defeated tunnel bear",
         "required_words": ["tunnel", "bear"],
-        "forbidden_words": []
+        "forbidden_words": [],
+        "cooldown": 48 * 3600
     },
     "Stump Snail": {
         "phrase": "defeated stump snail",
         "required_words": ["stump", "snail"],
-        "forbidden_words": []
+        "forbidden_words": [],
+        "cooldown": 96 * 3600
     },
     "Commando Chick": {
         "phrase": "defeated commando chick",
         "required_words": ["commando"],
-        "forbidden_words": ["mondo"]
+        "forbidden_words": ["mondo"],
+        "cooldown": 30 * 60
     },
     "Mondo Chick": {
         "phrase": "defeated mondo chick",
         "required_words": ["mondo"],
-        "forbidden_words": ["commando"]
+        "forbidden_words": ["commando"],
+        "cooldown": 60 * 60
     }
 }
 
 BOSS_LIST = list(BOSS_RULES.keys())
+
+
+def ensure_app_icon():
+    """Generates a custom gold/hexagon Bee Swarm Boss Tracker .ico icon if missing."""
+    if os.path.exists(ICON_FILE):
+        return ICON_FILE
+    try:
+        size = 64
+        img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(img)
+        # Dark rounded badge background
+        draw.rounded_rectangle([2, 2, 62, 62], radius=14, fill=(24, 24, 32, 255), outline=(245, 185, 66, 255), width=3)
+        # Golden honeycomb hexagon
+        cx, cy, r = 32, 32, 20
+        hex_pts = [
+            (cx, cy - r),
+            (cx + int(r * 0.866), cy - r // 2),
+            (cx + int(r * 0.866), cy + r // 2),
+            (cx, cy + r),
+            (cx - int(r * 0.866), cy + r // 2),
+            (cx - int(r * 0.866), cy - r // 2),
+        ]
+        draw.polygon(hex_pts, fill=(245, 185, 66, 255), outline=(255, 230, 140, 255))
+        # Crosshair / timer center
+        draw.ellipse([cx - 7, cy - 7, cx + 7, cy + 7], fill=(24, 24, 32, 255))
+        draw.line([cx, cy, cx, cy - 5], fill=(245, 185, 66, 255), width=2)
+        draw.line([cx, cy, cx + 4, cy], fill=(245, 185, 66, 255), width=2)
+        img.save(ICON_FILE, format="ICO", sizes=[(64, 64), (32, 32), (16, 16)])
+        return ICON_FILE
+    except Exception:
+        return None
 
 
 def generate_default_pc_id():
@@ -197,13 +244,130 @@ def word_fuzzy_present(target_word, screen_words, threshold=0.78):
     return False
 
 
-class BeeSwarmTrackerApp:
+# --- INDIVIDUAL PLAYER PERSONAL DISCORD BOT (HOSTS PRIVATE SLASH COMMANDS) ---
+class PersonalDiscordBotWorker:
+    """
+    Runs the individual player's own Discord bot token in the background
+    so /timers, /log, /reset, /reset_all, and /update work directly on their personal bot!
+    """
+    def __init__(self, app_ref):
+        self.app = app_ref
+        self.loop = None
+        self.client = None
+        self.running_token = None
+        self.thread = None
+
+    def start_or_restart(self, token):
+        token = (token or "").strip()
+        if not HAS_DISCORD_PY:
+            if token:
+                self.app.log("⚠️ discord.py not installed; personal bot slash commands disabled.")
+            return
+        if token == self.running_token:
+            return
+        self.stop()
+        if not token:
+            return
+
+        self.running_token = token
+        self.thread = threading.Thread(target=self._run_bot_thread, args=(token,), daemon=True)
+        self.thread.start()
+
+    def stop(self):
+        if self.client and self.loop and self.loop.is_running():
+            asyncio.run_coroutine_threadsafe(self.client.close(), self.loop)
+        self.running_token = None
+        self.client = None
+
+    def _run_bot_thread(self, token):
+        self.loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(self.loop)
+
+        intents = discord.Intents.default()
+        bot = discord.Client(intents=intents)
+        tree = app_commands.CommandTree(bot)
+        self.client = bot
+
+        @bot.event
+        async def on_ready():
+            try:
+                await tree.sync()
+                self.app.log(f"🤖 Personal Bot Online ({bot.user}) — Slash commands synced!")
+            except Exception as e:
+                self.app.log(f"⚠️ Personal Bot slash sync warning: {e}")
+
+        @tree.command(name="timers", description="View your current Boss Tracker respawn timers")
+        async def p_timers(interaction: discord.Interaction):
+            await interaction.response.defer(ephemeral=True)
+            data = self.app.api_fetch_status()
+            if not data:
+                return await interaction.followup.send("⚠️ Could not reach Boss Tracker server.", ephemeral=True)
+            timers = data.get("timers", {})
+            lines = [f"• **{b}:** {st}" for b, st in timers.items()]
+            embed = discord.Embed(
+                title=f"🐝 Boss Tracker — {self.app.cfg['pc_id']}",
+                description="\n".join(lines),
+                color=0xF5B942
+            )
+            embed.set_footer(text=f"Total Kills: {data.get('kill_count', 0)}")
+            await interaction.followup.send(embed=embed, ephemeral=True)
+
+        @tree.command(name="log", description="Manually log a boss kill")
+        @app_commands.choices(boss=[app_commands.Choice(name=b, value=b) for b in BOSS_LIST])
+        async def p_log(interaction: discord.Interaction, boss: str):
+            await interaction.response.defer(ephemeral=True)
+            ok = self.app.send_kill(boss, source="Personal-Bot /log")
+            msg = f"✅ Logged **{boss}** kill and updated your dashboard!" if ok else f"⚠️ Failed to log **{boss}**."
+            await interaction.followup.send(msg, ephemeral=True)
+
+        @tree.command(name="reset", description="Reset a boss timer back to Ready")
+        @app_commands.choices(boss=[app_commands.Choice(name=b, value=b) for b in BOSS_LIST])
+        async def p_reset(interaction: discord.Interaction, boss: str):
+            await interaction.response.defer(ephemeral=True)
+            ok = self.app.api_reset_boss(boss)
+            msg = f"🔄 Reset **{boss}** back to Ready!" if ok else f"⚠️ Failed to reset **{boss}**."
+            await interaction.followup.send(msg, ephemeral=True)
+
+        @tree.command(name="reset_all", description="Reset ALL boss timers back to Ready")
+        async def p_reset_all(interaction: discord.Interaction):
+            await interaction.response.defer(ephemeral=True)
+            ok = self.app.api_reset_boss("ALL")
+            msg = "🗑️ Reset **ALL** boss timers back to Ready!" if ok else "⚠️ Failed to reset all timers."
+            await interaction.followup.send(msg, ephemeral=True)
+
+        @tree.command(name="update", description="Force-refresh your live Discord status embed")
+        async def p_update(interaction: discord.Interaction):
+            await interaction.response.defer(ephemeral=True)
+            data = self.app.api_fetch_status()
+            msg = "🔁 Live Discord dashboard embed refreshed!" if data else "⚠️ Could not refresh dashboard."
+            await interaction.followup.send(msg, ephemeral=True)
+
+        try:
+            self.loop.run_until_complete(bot.start(token))
+        except discord.LoginFailure:
+            self.app.log("❌ Personal Bot Token is invalid! Check your token in Discord Settings.")
+            self.running_token = None
+        except Exception as e:
+            self.app.log(f"⚠️ Personal Bot stopped: {e}")
+        finally:
+            self.loop.close()
+
+
+# --- REVOLUTION-MACRO STYLE MODERN UI ---
+class BossTrackerApp:
     def __init__(self, root):
         self.root = root
-        self.root.title(f"Bee Swarm Auto Boss Tracker — v{CLIENT_VERSION}")
-        self.root.geometry("580x730")
-        self.root.configure(bg="#1e1e2e")
+        self.root.title(f"{APP_NAME} — v{CLIENT_VERSION}")
+        self.root.geometry("740x520")
+        self.root.configure(bg="#121318")
         self.root.resizable(False, False)
+
+        icon_path = ensure_app_icon()
+        if icon_path and os.path.exists(icon_path):
+            try:
+                self.root.iconbitmap(icon_path)
+            except Exception:
+                pass
 
         self.auto_watch_enabled = True
         self.active_scanning = False
@@ -211,9 +375,15 @@ class BeeSwarmTrackerApp:
         self.updating_now = False
         self.declined_versions = set()
         self.recent_logs = {}
+        self.active_tab = "dashboard"
 
         self.cfg = self.load_config()
-        self.build_ui()
+        self.personal_bot = PersonalDiscordBotWorker(self)
+
+        self.build_revolution_ui()
+
+        if self.cfg.get("bot_token") and self.cfg.get("channel_id"):
+            self.personal_bot.start_or_restart(self.cfg["bot_token"])
 
         threading.Thread(target=self.github_update_loop, daemon=True).start()
         threading.Thread(target=self.game_watcher_loop, daemon=True).start()
@@ -251,49 +421,105 @@ class BeeSwarmTrackerApp:
         with open(CONFIG_FILE, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=4)
         self.cfg = data
-        ok = set_windows_autostart(data["autostart_windows"])
+        set_windows_autostart(data["autostart_windows"])
+
+        if data["bot_token"] and data["channel_id"]:
+            self.personal_bot.start_or_restart(data["bot_token"])
+        else:
+            self.personal_bot.stop()
+
         if not silent:
-            self.log("Configuration saved to bss_tracker_config.json.")
-            if data["autostart_windows"] and ok:
-                self.log("🚀 Windows Auto-Start enabled.")
+            self.log("💾 Settings saved & applied.")
+            if self.has_valid_config(show_popup=False):
+                threading.Thread(target=self.register_client, daemon=True).start()
 
-    def build_ui(self):
-        bg = "#1e1e2e"
-        card_bg = "#282a36"
-        fg = "#f8f8f2"
-        accent = "#f1fa8c"
+    def build_revolution_ui(self):
+        # Color Palette inspired by Revolution Macro (sleek obsidian sidebar + warm gold accents)
+        self.c_bg = "#121318"
+        self.c_sidebar = "#181920"
+        self.c_card = "#1e2029"
+        self.c_input = "#272a36"
+        self.c_gold = "#f5b942"
+        self.c_gold_hover = "#ffd166"
+        self.c_text = "#f1f2f6"
+        self.c_muted = "#8b92a8"
+        self.c_green = "#4ade80"
+        self.c_red = "#f87171"
 
-        header = tk.Label(
-            self.root,
-            text=f"🐝 Bee Swarm Auto Boss Tracker (v{CLIENT_VERSION})",
-            font=("Segoe UI", 15, "bold"),
-            bg=bg,
-            fg=accent
+        # --- LEFT NAVIGATION SIDEBAR ---
+        sidebar = tk.Frame(self.root, bg=self.c_sidebar, width=185)
+        sidebar.pack(side="left", fill="y")
+        sidebar.pack_propagate(False)
+
+        brand_frame = tk.Frame(sidebar, bg=self.c_sidebar, pady=18)
+        brand_frame.pack(fill="x")
+
+        tk.Label(
+            brand_frame, text="⬡ BOSS TRACKER", font=("Segoe UI", 13, "bold"),
+            bg=self.c_sidebar, fg=self.c_gold
+        ).pack()
+        tk.Label(
+            brand_frame, text=f"Bee Swarm Edition • v{CLIENT_VERSION}", font=("Segoe UI", 8),
+            bg=self.c_sidebar, fg=self.c_muted
+        ).pack(pady=(2, 0))
+
+        tk.Frame(sidebar, bg="#272a36", height=1).pack(fill="x", padx=14, pady=(0, 12))
+
+        self.nav_buttons = {}
+        nav_items = [
+            ("dashboard", "📊  Dashboard"),
+            ("discord", "🤖  Discord & Bot"),
+            ("controls", "⚔️  Boss Controls"),
+            ("logs", "📜  Live Logs"),
+        ]
+        for key, label in nav_items:
+            btn = tk.Button(
+                sidebar, text=label, anchor="w", font=("Segoe UI", 10, "bold"),
+                bg=self.c_sidebar, fg=self.c_text, activebackground=self.c_card,
+                activeforeground=self.c_gold, relief="flat", padx=18, pady=10, cursor="hand2",
+                command=lambda k=key: self.switch_tab(k)
+            )
+            btn.pack(fill="x", padx=8, pady=2)
+            self.nav_buttons[key] = btn
+
+        # Bottom Sidebar Status & Primary Start/Pause Toggle
+        bottom_side = tk.Frame(sidebar, bg=self.c_sidebar)
+        bottom_side.pack(side="bottom", fill="x", padx=12, pady=14)
+
+        self.side_status_lbl = tk.Label(
+            bottom_side, text="● STANDBY", font=("Segoe UI", 9, "bold"),
+            bg=self.c_sidebar, fg=self.c_gold
         )
-        header.pack(pady=(12, 2))
+        self.side_status_lbl.pack(pady=(0, 8))
 
-        sub = tk.Label(
-            self.root,
-            text=f"Server: {SERVER_URL} | Repo: {GITHUB_REPO}",
-            font=("Segoe UI", 8),
-            bg=bg,
-            fg="#6272a4"
+        self.toggle_btn = tk.Button(
+            bottom_side, text="⏸ PAUSE", command=self.toggle_auto_watch,
+            font=("Segoe UI", 10, "bold"), bg=self.c_gold, fg="#121318",
+            activebackground=self.c_gold_hover, relief="flat", pady=8, cursor="hand2"
         )
-        sub.pack(pady=(0, 6))
+        self.toggle_btn.pack(fill="x")
 
-        self.status_banner = tk.Label(
-            self.root,
-            text="🔍 Waiting for Roblox / Bee Swarm Simulator...",
-            font=("Segoe UI", 10, "bold"),
-            bg="#44475a",
-            fg="#ffb86c",
-            pady=6
+        # --- MAIN CONTENT AREA ---
+        self.main_area = tk.Frame(self.root, bg=self.c_bg)
+        self.main_area.pack(side="right", fill="both", expand=True, padx=16, pady=14)
+
+        # Top Header Bar
+        top_bar = tk.Frame(self.main_area, bg=self.c_card, padx=14, pady=10)
+        top_bar.pack(fill="x", pady=(0, 12))
+
+        self.header_title = tk.Label(
+            top_bar, text="Dashboard & Live Status", font=("Segoe UI", 12, "bold"),
+            bg=self.c_card, fg=self.c_text
         )
-        self.status_banner.pack(fill="x", padx=16, pady=(0, 10))
+        self.header_title.pack(side="left")
 
-        form = tk.Frame(self.root, bg=card_bg, padx=14, pady=12)
-        form.pack(fill="x", padx=16)
+        self.banner_pill = tk.Label(
+            top_bar, text="Waiting for Bee Swarm", font=("Segoe UI", 8, "bold"),
+            bg="#272a36", fg=self.c_gold, padx=10, pady=4
+        )
+        self.banner_pill.pack(side="right")
 
+        # Initialize shared StringVars
         self.pc_id_var = tk.StringVar(value=self.cfg["pc_id"])
         self.user_id_var = tk.StringVar(value=self.cfg["user_id"])
         self.bot_token_var = tk.StringVar(value=self.cfg["bot_token"])
@@ -301,99 +527,173 @@ class BeeSwarmTrackerApp:
         self.webhook_var = tk.StringVar(value=self.cfg["webhook_url"])
         self.gifted_var = tk.BooleanVar(value=self.cfg["gifted_vicious"])
         self.autostart_var = tk.BooleanVar(value=self.cfg.get("autostart_windows", is_windows_autostart_enabled()))
+        self.manual_boss_var = tk.StringVar(value=BOSS_LIST[0])
+
+        # Build Tab Frames
+        self.pages = {}
+        self.build_dashboard_page()
+        self.build_discord_page()
+        self.build_controls_page()
+        self.build_logs_page()
+
+        self.switch_tab("dashboard")
+
+    def switch_tab(self, tab_key):
+        self.active_tab = tab_key
+        titles = {
+            "dashboard": "Dashboard & Live Boss Timers",
+            "discord": "Discord & Personal Bot Settings",
+            "controls": "Manual Boss Controls & Resets",
+            "logs": "Live Auto-Detector & OCR Console"
+        }
+        self.header_title.configure(text=titles.get(tab_key, "Boss Tracker"))
+
+        for key, btn in self.nav_buttons.items():
+            if key == tab_key:
+                btn.configure(bg=self.c_card, fg=self.c_gold)
+            else:
+                btn.configure(bg=self.c_sidebar, fg=self.c_text)
+
+        for key, frame in self.pages.items():
+            if key == tab_key:
+                frame.pack(fill="both", expand=True)
+            else:
+                frame.pack_forget()
+
+        if tab_key == "dashboard":
+            threading.Thread(target=self.refresh_local_timer_cards, daemon=True).start()
+
+    def build_dashboard_page(self):
+        page = tk.Frame(self.main_area, bg=self.c_bg)
+        self.pages["dashboard"] = page
+
+        # Top Toggles Card
+        opts_card = tk.Frame(page, bg=self.c_card, padx=14, pady=10)
+        opts_card.pack(fill="x", pady=(0, 10))
+
+        tk.Checkbutton(
+            opts_card, text="Gifted Vicious Bee (-15% Boss Cooldown)", variable=self.gifted_var,
+            command=lambda: self.save_config(silent=True), font=("Segoe UI", 9, "bold"),
+            bg=self.c_card, fg=self.c_green, selectcolor=self.c_input,
+            activebackground=self.c_card, activeforeground=self.c_green
+        ).pack(anchor="w")
+
+        tk.Checkbutton(
+            opts_card, text="Auto-Start with Windows & Auto-Track Bee Swarm (Place ID 1537690962)",
+            variable=self.autostart_var, command=lambda: self.save_config(silent=True),
+            font=("Segoe UI", 9), bg=self.c_card, fg=self.c_text, selectcolor=self.c_input,
+            activebackground=self.c_card, activeforeground=self.c_text
+        ).pack(anchor="w", pady=(4, 0))
+
+        # Boss Timer Grid (2 columns x 3 rows)
+        grid_frame = tk.Frame(page, bg=self.c_bg)
+        grid_frame.pack(fill="both", expand=True)
+
+        self.timer_labels = {}
+        for idx, boss in enumerate(BOSS_LIST):
+            r, c = divmod(idx, 2)
+            card = tk.Frame(grid_frame, bg=self.c_card, padx=12, pady=10)
+            card.grid(row=r, column=c, sticky="nsew", padx=(0 if c == 0 else 6, 6 if c == 0 else 0), pady=4)
+            grid_frame.columnconfigure(c, weight=1)
+
+            tk.Label(card, text=boss, font=("Segoe UI", 10, "bold"), bg=self.c_card, fg=self.c_gold).pack(anchor="w")
+            st_lbl = tk.Label(card, text="Ready (Click Refresh)", font=("Consolas", 9), bg=self.c_card, fg=self.c_green)
+            st_lbl.pack(anchor="w", pady=(3, 0))
+            self.timer_labels[boss] = st_lbl
+
+        # Bottom Quick Action Strip
+        bar = tk.Frame(page, bg=self.c_bg)
+        bar.pack(fill="x", pady=(8, 0))
+
+        tk.Button(
+            bar, text="🔄 Sync Timers", command=lambda: threading.Thread(target=self.refresh_local_timer_cards, daemon=True).start(),
+            font=("Segoe UI", 9, "bold"), bg=self.c_card, fg=self.c_text, relief="flat", padx=12, pady=6, cursor="hand2"
+        ).pack(side="left")
+
+        tk.Button(
+            bar, text="⬆️ Check GitHub Update", command=lambda: threading.Thread(target=self.check_github_update, args=(True,), daemon=True).start(),
+            font=("Segoe UI", 9, "bold"), bg=self.c_card, fg=self.c_gold, relief="flat", padx=12, pady=6, cursor="hand2"
+        ).pack(side="right")
+
+    def build_discord_page(self):
+        page = tk.Frame(self.main_area, bg=self.c_bg)
+        self.pages["discord"] = page
+
+        card = tk.Frame(page, bg=self.c_card, padx=16, pady=14)
+        card.pack(fill="x")
 
         fields = [
             ("PC Identifier:", self.pc_id_var, False),
             ("Discord User ID:", self.user_id_var, False),
-            ("Personal Bot Token (Optional):", self.bot_token_var, True),
-            ("Bot Target Channel ID:", self.channel_id_var, False),
-            ("Webhook URL (Fallback):", self.webhook_var, False),
+            ("Personal Bot Token (Enables Slash Commands):", self.bot_token_var, True),
+            ("Bot Target Channel ID (Required for Bot):", self.channel_id_var, False),
+            ("Webhook URL (Fallback if no Bot):", self.webhook_var, False),
         ]
 
-        for row_idx, (label_text, var, is_secret) in enumerate(fields):
-            lbl = tk.Label(form, text=label_text, font=("Segoe UI", 9, "bold"), bg=card_bg, fg=fg, anchor="w")
-            lbl.grid(row=row_idx, column=0, sticky="w", pady=4)
-            entry = tk.Entry(
-                form,
-                textvariable=var,
-                width=40,
-                font=("Consolas", 9),
-                bg="#44475a",
-                fg=fg,
-                insertbackground=fg,
-                relief="flat",
-                show="*" if is_secret else ""
-            )
-            entry.grid(row=row_idx, column=1, sticky="ew", padx=(10, 0), pady=4, ipady=3)
+        for idx, (label_text, var, secret) in enumerate(fields):
+            tk.Label(card, text=label_text, font=("Segoe UI", 9, "bold"), bg=self.c_card, fg=self.c_text).pack(anchor="w", pady=(4 if idx > 0 else 0, 2))
+            tk.Entry(
+                card, textvariable=var, font=("Consolas", 9), bg=self.c_input, fg=self.c_text,
+                insertbackground=self.c_text, relief="flat", show="*" if secret else ""
+            ).pack(fill="x", ipady=5, pady=(0, 4))
 
-        chk_gifted = tk.Checkbutton(
-            form,
-            text="Gifted Vicious Bee (-15% Boss Respawn Cooldown)",
-            variable=self.gifted_var,
-            font=("Segoe UI", 9, "bold"),
-            bg=card_bg,
-            fg="#50fa7b",
-            selectcolor="#44475a",
-            activebackground=card_bg,
-            activeforeground="#50fa7b"
+        info = tk.Label(
+            card,
+            text="ℹ️ When Personal Bot Token + Channel ID are set, your bot hosts /timers, /log, /reset, /reset_all, and /update privately!",
+            font=("Segoe UI", 8), bg=self.c_card, fg=self.c_muted, wraplength=480, justify="left"
         )
-        chk_gifted.grid(row=len(fields), column=0, columnspan=2, sticky="w", pady=(6, 2))
-
-        chk_autostart = tk.Checkbutton(
-            form,
-            text="Auto-Start with Windows & Auto-Track when Bee Swarm opens",
-            variable=self.autostart_var,
-            font=("Segoe UI", 9, "bold"),
-            bg=card_bg,
-            fg="#8be9fd",
-            selectcolor="#44475a",
-            activebackground=card_bg,
-            activeforeground="#8be9fd"
-        )
-        chk_autostart.grid(row=len(fields) + 1, column=0, columnspan=2, sticky="w", pady=(2, 2))
-
-        btn_frame = tk.Frame(self.root, bg=bg)
-        btn_frame.pack(fill="x", padx=16, pady=10)
+        info.pack(anchor="w", pady=(6, 10))
 
         tk.Button(
-            btn_frame, text="💾 Save Config", command=self.save_config,
-            font=("Segoe UI", 9, "bold"), bg="#6272a4", fg=fg, relief="flat", padx=10, pady=6, cursor="hand2"
-        ).pack(side="left", padx=(0, 6))
+            card, text="💾 Save & Connect Discord", command=self.save_config,
+            font=("Segoe UI", 10, "bold"), bg=self.c_gold, fg="#121318",
+            activebackground=self.c_gold_hover, relief="flat", pady=8, cursor="hand2"
+        ).pack(fill="x")
+
+    def build_controls_page(self):
+        page = tk.Frame(self.main_area, bg=self.c_bg)
+        self.pages["controls"] = page
+
+        card = tk.Frame(page, bg=self.c_card, padx=16, pady=16)
+        card.pack(fill="x")
+
+        tk.Label(card, text="Target Boss:", font=("Segoe UI", 10, "bold"), bg=self.c_card, fg=self.c_text).pack(anchor="w")
+        ttk.Combobox(card, textvariable=self.manual_boss_var, values=BOSS_LIST, state="readonly", font=("Segoe UI", 10)).pack(fill="x", pady=(4, 14), ipady=3)
 
         tk.Button(
-            btn_frame, text="🔄 Check GitHub Update", command=lambda: threading.Thread(target=self.check_github_update, args=(True,), daemon=True).start(),
-            font=("Segoe UI", 9, "bold"), bg="#bd93f9", fg="#1e1e2e", relief="flat", padx=10, pady=6, cursor="hand2"
-        ).pack(side="left", padx=(0, 6))
-
-        self.toggle_btn = tk.Button(
-            btn_frame, text="⏸ Pause Auto-Detector", command=self.toggle_auto_watch,
-            font=("Segoe UI", 9, "bold"), bg="#50fa7b", fg="#1e1e2e", relief="flat", padx=12, pady=6, cursor="hand2"
-        )
-        self.toggle_btn.pack(side="left", fill="x", expand=True)
-
-        manual_frame = tk.Frame(self.root, bg=card_bg, padx=14, pady=8)
-        manual_frame.pack(fill="x", padx=16, pady=(0, 10))
-
-        tk.Label(manual_frame, text="Manual Kill Override:", font=("Segoe UI", 9, "bold"), bg=card_bg, fg=fg).pack(side="left")
-        self.manual_boss_var = tk.StringVar(value=BOSS_LIST[0])
-        boss_menu = ttk.Combobox(manual_frame, textvariable=self.manual_boss_var, values=BOSS_LIST, state="readonly", width=18)
-        boss_menu.pack(side="left", padx=8)
+            card, text="⚔️ Log Selected Boss Kill Now", command=self.manual_kill,
+            font=("Segoe UI", 9, "bold"), bg=self.c_gold, fg="#121318", relief="flat", pady=8, cursor="hand2"
+        ).pack(fill="x", pady=(0, 8))
 
         tk.Button(
-            manual_frame, text="Send Kill Now", command=self.manual_kill,
-            font=("Segoe UI", 9, "bold"), bg="#ffb86c", fg="#1e1e2e", relief="flat", padx=10, pady=3, cursor="hand2"
-        ).pack(side="right")
+            card, text="🔄 Reset Selected Boss Timer to Ready", command=self.reset_selected_boss,
+            font=("Segoe UI", 9, "bold"), bg=self.c_input, fg=self.c_text, relief="flat", pady=8, cursor="hand2"
+        ).pack(fill="x", pady=(0, 8))
 
-        log_lbl = tk.Label(self.root, text="Live Auto-Detector & OCR Log:", font=("Segoe UI", 9, "bold"), bg=bg, fg=fg, anchor="w")
-        log_lbl.pack(fill="x", padx=16)
+        tk.Button(
+            card, text="🔁 Force-Refresh Discord Status Embed", command=self.refresh_discord_embed,
+            font=("Segoe UI", 9, "bold"), bg=self.c_input, fg=self.c_text, relief="flat", pady=8, cursor="hand2"
+        ).pack(fill="x", pady=(0, 8))
+
+        tk.Button(
+            card, text="🗑️ Reset ALL Boss Timers", command=self.reset_all_bosses,
+            font=("Segoe UI", 9, "bold"), bg=self.c_red, fg="#121318", relief="flat", pady=8, cursor="hand2"
+        ).pack(fill="x", pady=(6, 0))
+
+    def build_logs_page(self):
+        page = tk.Frame(self.main_area, bg=self.c_bg)
+        self.pages["logs"] = page
 
         self.log_box = scrolledtext.ScrolledText(
-            self.root, height=11, font=("Consolas", 8), bg="#191a21", fg="#f8f8f2", relief="flat", state="disabled"
+            page, font=("Consolas", 8), bg="#0d0e12", fg=self.c_text, relief="flat", state="disabled"
         )
-        self.log_box.pack(fill="both", expand=True, padx=16, pady=(4, 14))
+        self.log_box.pack(fill="both", expand=True)
 
-    def set_banner(self, text, bg_color, fg_color):
-        self.root.after(0, lambda: self.status_banner.configure(text=text, bg=bg_color, fg=fg_color))
+    def set_status_ui(self, pill_text, side_text, color):
+        def _upd():
+            self.banner_pill.configure(text=pill_text, fg=color)
+            self.side_status_lbl.configure(text=side_text, fg=color)
+        self.root.after(0, _upd)
 
     def log(self, message):
         timestamp = time.strftime("%H:%M:%S")
@@ -404,104 +704,7 @@ class BeeSwarmTrackerApp:
             self.log_box.configure(state="disabled")
         self.root.after(0, _append)
 
-    def github_update_loop(self):
-        time.sleep(2)
-        while True:
-            self.check_github_update(manual=False)
-            time.sleep(1800)
-
-    def check_github_update(self, manual=False):
-        if self.updating_now:
-            return
-        try:
-            headers = {"Accept": "application/vnd.github+json", "User-Agent": "BeeSwarmTracker"}
-            r = requests.get(GITHUB_LATEST_RELEASE_API, headers=headers, timeout=10)
-            if r.status_code == 404:
-                if manual:
-                    self.log("ℹ️ No GitHub releases published yet.")
-                return
-            if r.status_code != 200:
-                if manual:
-                    self.log(f"⚠️ GitHub check failed (HTTP {r.status_code}).")
-                return
-
-            release = r.json()
-            tag_name = str(release.get("tag_name", CLIENT_VERSION)).strip()
-            clean_remote_ver = tag_name.lstrip("vV")
-            notes = (release.get("body") or "No release notes provided.").strip()
-
-            exe_asset_url = None
-            for asset in release.get("assets", []):
-                if asset.get("name", "").lower().endswith(".exe") and "uninstall" not in asset.get("name", "").lower():
-                    exe_asset_url = asset.get("browser_download_url")
-                    break
-
-            if parse_version(clean_remote_ver) > parse_version(CLIENT_VERSION) and exe_asset_url:
-                if not manual and clean_remote_ver in self.declined_versions:
-                    return
-
-                self.log(f"🆕 Update v{clean_remote_ver} found on GitHub!")
-                user_choice = []
-                prompt_event = threading.Event()
-
-                def ask_user():
-                    ans = messagebox.askyesno(
-                        "Update Available — Bee Swarm Tracker",
-                        f"A new version (v{clean_remote_ver}) is available on GitHub!\n"
-                        f"Your current version: v{CLIENT_VERSION}\n\n"
-                        f"What's New:\n{notes[:400]}\n\n"
-                        "Do you want to download and install this update now?"
-                    )
-                    user_choice.append(ans)
-                    prompt_event.set()
-
-                self.root.after(0, ask_user)
-                prompt_event.wait()
-
-                if not user_choice or not user_choice[0]:
-                    self.declined_versions.add(clean_remote_ver)
-                    self.log(f"⏭️ User skipped update v{clean_remote_ver}.")
-                    return
-
-                self.updating_now = True
-                self.log(f"⬇️ Downloading v{clean_remote_ver} from GitHub...")
-                self.set_banner(f"⬇️ Downloading Update v{clean_remote_ver}...", "#6272a4", "#f1fa8c")
-
-                if not getattr(sys, "frozen", False):
-                    self.log(f"ℹ️ Running as .py script — download v{clean_remote_ver} manually at: {exe_asset_url}")
-                    self.updating_now = False
-                    return
-
-                new_exe_path = os.path.join(APP_DIR, "BeeSwarmTracker_new.exe")
-                with requests.get(exe_asset_url, stream=True, timeout=60) as dl:
-                    dl.raise_for_status()
-                    with open(new_exe_path, "wb") as f:
-                        for chunk in dl.iter_content(chunk_size=65536):
-                            if chunk:
-                                f.write(chunk)
-
-                self.log(f"✅ Update v{clean_remote_ver} ready! Restarting app...")
-                current_exe = sys.executable
-                swap_cmd = (
-                    f'ping 127.0.0.1 -n 3 > nul & '
-                    f'move /y "{new_exe_path}" "{current_exe}" > nul 2>&1 & '
-                    f'start "" "{current_exe}"'
-                )
-                subprocess.Popen(
-                    ["cmd.exe", "/c", swap_cmd],
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    creationflags=subprocess.CREATE_NO_WINDOW | subprocess.DETACHED_PROCESS
-                )
-                self.root.after(500, self.root.destroy)
-
-            elif manual:
-                self.log(f"✅ You are already on the latest version (v{CLIENT_VERSION}).")
-        except Exception as e:
-            self.updating_now = False
-            if manual:
-                self.log(f"⚠️ GitHub update check error: {e}")
-
+    # --- SERVER API HELPERS (USED BY BOTH GUI & PERSONAL BOT SLASH COMMANDS) ---
     def has_valid_config(self, show_popup=False):
         uid = self.cfg.get("user_id", "").strip()
         bot_token = self.cfg.get("bot_token", "").strip()
@@ -510,7 +713,7 @@ class BeeSwarmTrackerApp:
 
         if not uid:
             if show_popup:
-                messagebox.showerror("Missing User ID", "Please enter your Discord User ID and click Save.")
+                messagebox.showerror("Missing User ID", "Enter your Discord User ID under Discord & Bot settings.")
             return False
         if bot_token and not channel_id:
             if show_popup:
@@ -518,7 +721,7 @@ class BeeSwarmTrackerApp:
             return False
         if not (bot_token and channel_id) and not webhook:
             if show_popup:
-                messagebox.showerror("Missing Delivery", "Enter either (Bot Token + Channel ID) OR a Webhook URL.")
+                messagebox.showerror("Missing Delivery", "Provide either (Bot Token + Channel ID) OR a Webhook URL.")
             return False
         return True
 
@@ -537,10 +740,13 @@ class BeeSwarmTrackerApp:
                 mode = r.json().get("mode", "unknown")
                 self.log(f"✅ Connected [{self.cfg['pc_id']}] to server (Mode: {mode}).")
                 self.registered_this_session = True
+                self.refresh_local_timer_cards()
+                return True
             else:
                 self.log(f"⚠️ Server registration failed ({r.status_code}): {r.text}")
         except Exception as e:
-            self.log(f"❌ Connection error during registration: {e}")
+            self.log(f"❌ Registration error: {e}")
+        return False
 
     def send_kill(self, boss, source="OCR"):
         payload = {
@@ -556,11 +762,58 @@ class BeeSwarmTrackerApp:
             r = requests.post(f"{SERVER_URL}/log_kill", json=payload, timeout=10)
             if r.status_code == 200:
                 self.log(f"🚨 [{source}] Logged {boss} kill -> Discord updated!")
+                self.refresh_local_timer_cards()
+                return True
             else:
                 self.log(f"⚠️ Server rejected kill ({r.status_code}): {r.text}")
         except Exception as e:
             self.log(f"❌ Failed to send {boss} kill: {e}")
+        return False
 
+    def api_reset_boss(self, boss):
+        try:
+            if not self.registered_this_session:
+                self.register_client()
+            r = requests.post(f"{SERVER_URL}/reset_boss", json={"pc_id": self.cfg["pc_id"], "boss": boss}, timeout=10)
+            if r.status_code == 200:
+                if boss == "ALL":
+                    self.recent_logs.clear()
+                    self.log("🗑️ Reset ALL boss timers back to Ready!")
+                else:
+                    self.recent_logs.pop(boss, None)
+                    self.log(f"🔄 Reset {boss} timer back to Ready!")
+                self.refresh_local_timer_cards()
+                return True
+        except Exception as e:
+            self.log(f"❌ Reset error: {e}")
+        return False
+
+    def api_fetch_status(self):
+        try:
+            if not self.registered_this_session:
+                self.register_client()
+            r = requests.post(f"{SERVER_URL}/client_status", json={"pc_id": self.cfg["pc_id"]}, timeout=10)
+            if r.status_code == 200:
+                return r.json()
+        except Exception as e:
+            self.log(f"❌ Status sync error: {e}")
+        return None
+
+    def refresh_local_timer_cards(self):
+        if not self.has_valid_config(show_popup=False):
+            return
+        data = self.api_fetch_status()
+        if not data:
+            return
+        timers = data.get("timers", {})
+        def _upd_cards():
+            for b, lbl in self.timer_labels.items():
+                st = timers.get(b, "Ready")
+                color = self.c_green if ("READY" in st.upper() or "ACTIVE" in st.upper()) else self.c_gold
+                lbl.configure(text=st, fg=color)
+        self.root.after(0, _upd_cards)
+
+    # --- BUTTON HANDLERS ---
     def manual_kill(self):
         self.save_config(silent=True)
         if not self.has_valid_config(show_popup=True):
@@ -568,17 +821,137 @@ class BeeSwarmTrackerApp:
         boss = self.manual_boss_var.get()
         threading.Thread(target=self.send_kill, args=(boss, "Manual"), daemon=True).start()
 
+    def reset_selected_boss(self):
+        self.save_config(silent=True)
+        if not self.has_valid_config(show_popup=True):
+            return
+        boss = self.manual_boss_var.get()
+        threading.Thread(target=self.api_reset_boss, args=(boss,), daemon=True).start()
+
+    def reset_all_bosses(self):
+        self.save_config(silent=True)
+        if not self.has_valid_config(show_popup=True):
+            return
+        if not messagebox.askyesno("Reset All Timers", "Reset ALL boss timers back to Ready?"):
+            return
+        threading.Thread(target=self.api_reset_boss, args=("ALL",), daemon=True).start()
+
+    def refresh_discord_embed(self):
+        self.save_config(silent=True)
+        if not self.has_valid_config(show_popup=True):
+            return
+        def _w():
+            if self.api_fetch_status():
+                self.refresh_local_timer_cards()
+                self.log("🔁 Force-refreshed Discord embed & dashboard!")
+        threading.Thread(target=_w, daemon=True).start()
+
     def toggle_auto_watch(self):
         self.auto_watch_enabled = not self.auto_watch_enabled
         if self.auto_watch_enabled:
-            self.toggle_btn.configure(text="⏸ Pause Auto-Detector", bg="#50fa7b", fg="#1e1e2e")
+            self.toggle_btn.configure(text="⏸ PAUSE", bg=self.c_gold, fg="#121318")
             self.log("▶️ Auto-detector resumed.")
         else:
             self.active_scanning = False
-            self.toggle_btn.configure(text="▶ Resume Auto-Detector", bg="#ff5555", fg="#f8f8f2")
-            self.set_banner("⏸ Auto-Detector Paused", "#44475a", "#ff5555")
-            self.log("⏸ Auto-detector paused by user.")
+            self.toggle_btn.configure(text="▶ RESUME", bg=self.c_red, fg="#121318")
+            self.set_status_ui("Paused", "● PAUSED", self.c_red)
+            self.log("⏸ Auto-detector paused.")
 
+    # --- GITHUB UPDATER ---
+    def github_update_loop(self):
+        time.sleep(2)
+        while True:
+            self.check_github_update(manual=False)
+            time.sleep(1800)
+
+    def check_github_update(self, manual=False):
+        if self.updating_now:
+            return
+        try:
+            headers = {"Accept": "application/vnd.github+json", "User-Agent": "BossTracker"}
+            r = requests.get(GITHUB_LATEST_RELEASE_API, headers=headers, timeout=10)
+            if r.status_code != 200:
+                if manual:
+                    self.log(f"ℹ️ GitHub check status: HTTP {r.status_code}")
+                return
+
+            release = r.json()
+            clean_remote_ver = str(release.get("tag_name", CLIENT_VERSION)).strip().lstrip("vV")
+            notes = (release.get("body") or "No release notes provided.").strip()
+
+            exe_asset_url = None
+            for asset in release.get("assets", []):
+                if asset.get("name", "").lower().endswith(".exe") and "uninstall" not in asset.get("name", "").lower():
+                    exe_asset_url = asset.get("browser_download_url")
+                    break
+
+            if parse_version(clean_remote_ver) > parse_version(CLIENT_VERSION) and exe_asset_url:
+                if not manual and clean_remote_ver in self.declined_versions:
+                    return
+
+                self.log(f"🆕 Update v{clean_remote_ver} found on GitHub!")
+                user_choice = []
+                prompt_event = threading.Event()
+
+                def ask_user():
+                    ans = messagebox.askyesno(
+                        f"Update Available — {APP_NAME}",
+                        f"A new version (v{clean_remote_ver}) is available on GitHub!\n"
+                        f"Current version: v{CLIENT_VERSION}\n\n"
+                        f"What's New:\n{notes[:400]}\n\n"
+                        "Do you want to download and install this update now?"
+                    )
+                    user_choice.append(ans)
+                    prompt_event.set()
+
+                self.root.after(0, ask_user)
+                prompt_event.wait()
+
+                if not user_choice or not user_choice[0]:
+                    self.declined_versions.add(clean_remote_ver)
+                    self.log(f"⏭️ User skipped update v{clean_remote_ver}.")
+                    return
+
+                self.updating_now = True
+                self.personal_bot.stop()
+                self.log(f"⬇️ Downloading v{clean_remote_ver} from GitHub...")
+                self.set_status_ui(f"Updating v{clean_remote_ver}...", "● UPDATING", self.c_gold)
+
+                if not getattr(sys, "frozen", False):
+                    self.log(f"ℹ️ Running as .py script — download at: {exe_asset_url}")
+                    self.updating_now = False
+                    return
+
+                new_exe_path = os.path.join(APP_DIR, "BossTracker_new.exe")
+                with requests.get(exe_asset_url, stream=True, timeout=60) as dl:
+                    dl.raise_for_status()
+                    with open(new_exe_path, "wb") as f:
+                        for chunk in dl.iter_content(chunk_size=65536):
+                            if chunk:
+                                f.write(chunk)
+
+                current_exe = sys.executable
+                swap_cmd = (
+                    f'ping 127.0.0.1 -n 3 > nul & '
+                    f'move /y "{new_exe_path}" "{current_exe}" > nul 2>&1 & '
+                    f'start "" "{current_exe}"'
+                )
+                subprocess.Popen(
+                    ["cmd.exe", "/c", swap_cmd],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    creationflags=subprocess.CREATE_NO_WINDOW | subprocess.DETACHED_PROCESS
+                )
+                self.root.after(500, self.root.destroy)
+
+            elif manual:
+                self.log(f"✅ Already on the latest version (v{CLIENT_VERSION}).")
+        except Exception as e:
+            self.updating_now = False
+            if manual:
+                self.log(f"⚠️ Update check error: {e}")
+
+    # --- OCR & GAME WATCHER ---
     def get_window_bottom_right_region(self, win_rect):
         bw = int(win_rect["width"] * 0.34)
         bh = int(win_rect["height"] * 0.44)
@@ -605,7 +978,6 @@ class BeeSwarmTrackerApp:
             for boss_name, rule in BOSS_RULES.items():
                 if any(word_fuzzy_present(fw, words, threshold=0.75) for fw in rule["forbidden_words"]):
                     continue
-
                 if not all(word_fuzzy_present(rw, words, threshold=0.78) for rw in rule["required_words"]):
                     continue
 
@@ -619,7 +991,7 @@ class BeeSwarmTrackerApp:
         return best_match
 
     def game_watcher_loop(self):
-        self.log("👀 Game watcher active. Waiting for Bee Swarm Simulator (Place ID 1537690962)...")
+        self.log("👀 Watcher started. Waiting for Bee Swarm Simulator (Place ID 1537690962)...")
         if not os.path.exists(TESSERACT_PATH):
             self.log(f"⚠️ Tesseract OCR not found at {TESSERACT_PATH}.")
 
@@ -630,7 +1002,7 @@ class BeeSwarmTrackerApp:
                     continue
 
                 if not self.has_valid_config(show_popup=False):
-                    self.set_banner("⚠️ Enter Discord User ID & Bot/Webhook, then click Save", "#6272a4", "#f8f8f2")
+                    self.set_status_ui("Setup Required", "● SETUP", self.c_gold)
                     time.sleep(2.0)
                     continue
 
@@ -638,16 +1010,16 @@ class BeeSwarmTrackerApp:
                 if not game_win:
                     if self.active_scanning:
                         self.active_scanning = False
-                        self.log("💤 Bee Swarm closed. Returning to standby mode...")
-                    self.set_banner("🔍 Standby — Waiting for Bee Swarm Simulator...", "#44475a", "#ffb86c")
+                        self.log("💤 Bee Swarm closed -> Standby mode.")
+                    self.set_status_ui("Standby (Waiting for Game)", "● STANDBY", self.c_gold)
                     time.sleep(2.5)
                     continue
 
                 hwnd, win_title, win_rect = game_win
                 if not self.active_scanning:
                     self.active_scanning = True
-                    self.log(f"🎮 Bee Swarm detected ({win_rect['width']}x{win_rect['height']}) -> Auto-tracking ACTIVE!")
-                    self.set_banner("🟢 ACTIVE — Tracking Bee Swarm Simulator", "#2d4f3e", "#50fa7b")
+                    self.log(f"🎮 Bee Swarm detected ({win_rect['width']}x{win_rect['height']}) -> Scanning ACTIVE!")
+                    self.set_status_ui("ACTIVE — Tracking", "● ACTIVE", self.c_green)
                     if not self.registered_this_session:
                         self.register_client()
 
@@ -670,12 +1042,12 @@ class BeeSwarmTrackerApp:
                             self.log(f"🎯 Match ({score:.0%}): '{matched_line}' -> {boss}")
                             self.send_kill(boss, source="Auto-OCR")
                 except Exception as e:
-                    self.log(f"⚠️ OCR scan error: {e}")
+                    self.log(f"⚠️ OCR error: {e}")
 
                 time.sleep(0.8)
 
 
 if __name__ == "__main__":
     root = tk.Tk()
-    app = BeeSwarmTrackerApp(root)
+    app = BossTrackerApp(root)
     root.mainloop()
