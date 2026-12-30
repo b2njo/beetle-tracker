@@ -6,7 +6,7 @@
 [![Latest Release](https://img.shields.io/github/v/release/b2njo/beetle-tracker?color=f5b942&label=release)](https://github.com/b2njo/beetle-tracker/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/b2njo/beetle-tracker/total?color=f5b942)](https://github.com/b2njo/beetle-tracker/releases)
 ![Platform](https://img.shields.io/badge/platform-Windows_10_%7C_11-1e2029)
-
+ 
 <br/>
 
 <a href="https://github.com/b2njo/beetle-tracker/releases/latest/download/BeetleTrackerSetup.exe">
