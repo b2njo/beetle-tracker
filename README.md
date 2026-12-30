@@ -1,6 +1,6 @@
 <div align="center">
 
-# ⬡ BEETLE TRACKER
+# 🪲 BEETLE TRACKER
 ### Automated Boss Respawn Tracker for Roblox: Bee Swarm Simulator
 
 [![Latest Release](https://img.shields.io/github/v/release/b2njo/beetle-tracker?color=f5b942&label=release)](https://github.com/b2njo/beetle-tracker/releases/latest)
