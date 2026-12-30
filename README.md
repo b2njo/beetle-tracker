@@ -19,7 +19,7 @@
 
 <br/><br/>
 
-*Sleek Revolution-inspired desktop UI • Smart screen OCR • Personal Discord bot slash commands • 24/7 cloud respawn alerts*
+Smart screen OCR • Personal Discord bot slash commands • 24/7 cloud respawn alerts*
 
 </div>
 
@@ -32,7 +32,7 @@
 * **🎯 High-Accuracy Screen OCR:** Upscales the bottom-right notification banner `2x` with contrast inversion and strict keyword filtering so **Mondo Chick** and **Commando Chick** never misfire.
 * **🤖 Personal Discord Bot Integration:** Enter your own Discord Bot Token + Channel ID to host private slash commands (`/timers`, `/log`, `/reset`, `/reset_all`, `/update`) directly on your personal bot—or fall back to a standard **Discord Webhook**.
 * **☁️ 24/7 Cloud Tracking:** Respawn timers keep ticking in the cloud even when your PC is turned off, pinging `<@YourUserID>` the moment a boss is ready.
-* **🔄 Built-In Updater & Uninstaller:** Prompts you with release notes whenever a new version drops on GitHub and includes a one-click uninstaller (`Uninstall_BossTracker.exe`).
+* **🔄 Built-In Updater & Uninstaller:** Prompts you with release notes whenever a new version drops on GitHub and includes a one-click uninstaller (`Uninstall.exe`).
 
 ---
 
@@ -89,7 +89,7 @@ When using a **Personal Bot**, all commands reply **privately** (`Only you can s
 ```bash
 git clone https://github.com/b2njo/bss-boss-tracker.git
 cd bss-boss-tracker
-build_all_exes.bat
+build.bat
 ```
 Both compiled executables will appear inside the `dist/` folder.
 
