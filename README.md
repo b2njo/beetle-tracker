@@ -3,18 +3,18 @@
 # 🪲 BEETLE TRACKER
 ### Automated Boss Respawn Tracker for Roblox: Bee Swarm Simulator
 
-[![Latest Release](https://img.shields.io/github/v/release/b2njo/beetle-tracker?color=f5b942&label=release)](https://github.com/b2njo/beetle-tracker/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/b2njo/beetle-tracker/total?color=f5b942)](https://github.com/b2njo/beetle-tracker/releases)
+[![Latest Release](https://img.shields.io/github/v/release/b2njo/beetle-tracker?color=F07400&label=release)](https://github.com/b2njo/beetle-tracker/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/b2njo/beetle-tracker/total?color=F07400)](https://github.com/b2njo/beetle-tracker/releases)
 ![Platform](https://img.shields.io/badge/platform-Windows_10_%7C_11-1e2029)
  
 <br/>
 
 <a href="https://github.com/b2njo/beetle-tracker/releases/latest/download/BeetleTrackerSetup.exe">
-  <img src="https://img.shields.io/badge/⬇_DOWNLOAD_BEETLE_TRACKER_(.EXE)-f5b942?style=for-the-badge&logo=windows&logoColor=121318" alt="Download Beetle Tracker" height="45"/>
+  <img src="https://img.shields.io/badge/⬇_DOWNLOAD_BEETLE_TRACKER_(.EXE)-F07400?style=for-the-badge&logo=windows&logoColor=121318" alt="Download Beetle Tracker" height="45"/>
 </a>
 &nbsp;&nbsp;
 <a href="https://github.com/b2njo/beetle-tracker/releases">
-  <img src="https://img.shields.io/badge/📦_VIEW_ALL_RELEASES-1e2029?style=for-the-badge&logo=github&logoColor=f5b942" alt="View All Releases" height="45"/>
+  <img src="https://img.shields.io/badge/📦_VIEW_ALL_RELEASES-1e2029?style=for-the-badge&logo=github&logoColor=1579032" alt="View All Releases" height="45"/>
 </a>
 
 <br/><br/>
