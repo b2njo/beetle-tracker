@@ -1,6 +1,6 @@
 <div align="center">
 
-# 🪲 BEETLE TRACKER
+# ⬡ BEETLE TRACKER
 ### Automated Boss Respawn Tracker for Roblox: Bee Swarm Simulator
 
 [![Latest Release](https://img.shields.io/github/v/release/b2njo/beetle-tracker?color=f5b942&label=release)](https://github.com/b2njo/beetle-tracker/releases/latest)
@@ -49,6 +49,8 @@
 | **Stump Snail** | `96h 00m` | `81h 36m` |
 | **Commando Chick** | `30m 00s` | `25m 30s` |
 | **Mondo Chick** | `Hourly (xx:00 – xx:15)` | `Hourly (xx:00 – xx:15)` |
+| **Spider** | `30m 00s` | `25m 30s` |
+| **Werewolf** | `1h 00m` | `51m 00s` |
 
 ---
 
